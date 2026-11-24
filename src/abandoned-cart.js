@@ -16,6 +16,7 @@ import fs from "node:fs";
 import { sendWhatsAppTemplate } from "./whatsapp.js";
 import { saveTurn, hasHistory } from "./conversations.js";
 import { logToSheet } from "./sheets.js";
+import { trackSend } from "./delivery.js";
 
 const SHOP = process.env.SHOPIFY_STORE_DOMAIN;
 const CLIENT_ID = (process.env.SHOPIFY_CLIENT_ID || "").trim();
@@ -58,7 +59,8 @@ export async function sendCartReminder(phone, name, url) {
   let lastErr;
   for (const t of TEMPLATES) {
     try {
-      await sendWhatsAppTemplate(phone, t.name, [name, url]);
+      const apiRes = await sendWhatsAppTemplate(phone, t.name, [name, url]);
+      trackSend(apiRes, phone, t.name);
       const text = t.render(name, url);
       saveTurn(
         phone,
@@ -224,7 +226,8 @@ export function normalizePhone(raw) {
 export function pickContact(node) {
   const phone = [node.customer?.phone, node.shippingAddress?.phone, node.billingAddress?.phone]
     .map(normalizePhone)
-    .find(Boolean);
+    // בישראל וואטסאפ רץ על סלולרי (05X, 12 ספרות עם 972). קווי (02/03/04/08/09) לא יקבלו — מדלגים.
+    .find((p) => p && (!p.startsWith("972") || /^9725\d{8}$/.test(p)));
   const firstName = (node.customer?.firstName || node.shippingAddress?.firstName || node.billingAddress?.firstName || "")
     .replace(/[\r\n\t]+/g, " ")
     .trim();

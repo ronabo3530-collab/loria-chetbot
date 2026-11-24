@@ -84,6 +84,32 @@ export async function sendWhatsAppTemplate(to, templateName, bodyParams, languag
 }
 
 /**
+ * מחלץ מה-webhook את עדכוני הסטטוס של הודעות שיצאו מאיתנו (sent / delivered / read / failed).
+ * @returns {Array<{id:string,status:string,recipient:string|null,errors:Array|undefined,pricing:object|undefined}>}
+ */
+export function parseStatuses(body) {
+  const out = [];
+  try {
+    for (const entry of body?.entry ?? []) {
+      for (const change of entry?.changes ?? []) {
+        for (const s of change?.value?.statuses ?? []) {
+          out.push({
+            id: s.id,
+            status: s.status,
+            recipient: s.recipient_id ?? null,
+            errors: s.errors,
+            pricing: s.pricing,
+          });
+        }
+      }
+    }
+  } catch (err) {
+    console.error("שגיאה בפענוח עדכון סטטוס:", err);
+  }
+  return out;
+}
+
+/**
  * מפענח את גוף ה-webhook הנכנס מ-Meta ומחזיר את ההודעה הראשונה (אם קיימת).
  * מחזיר null אם זה לא אירוע הודעה (למשל עדכון סטטוס "נמסר/נקרא").
  * @returns {{ from: string, text: string|null, type: string, name: string|null, phoneNumberId: string|null } | null}

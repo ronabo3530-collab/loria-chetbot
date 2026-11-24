@@ -1,6 +1,7 @@
 import express from "express";
 import { getReply } from "./claude.js";
-import { sendWhatsAppMessage, parseIncomingMessage } from "./whatsapp.js";
+import { sendWhatsAppMessage, parseIncomingMessage, parseStatuses } from "./whatsapp.js";
+import { handleStatus, deliverySummary } from "./delivery.js";
 import { identity } from "./business-info.js";
 import { logToSheet } from "./sheets.js";
 import { getHistory, saveTurn } from "./conversations.js";
@@ -34,6 +35,9 @@ app.get("/webhook", (req, res) => {
 app.post("/webhook", async (req, res) => {
   // עונים ל-Meta מיד (200) כדי שלא ישלחו שוב; מעבדים ברקע.
   res.sendStatus(200);
+
+  // עדכוני סטטוס (נמסר / נקרא / נכשל) — מתעדים, כדי לדעת אם תזכורות העגלה באמת הגיעו.
+  for (const st of parseStatuses(req.body)) handleStatus(st);
 
   const message = parseIncomingMessage(req.body);
   if (!message) return; // לא הודעה (עדכון סטטוס וכו')
@@ -118,6 +122,9 @@ app.post("/admin/backlog/run", requireAdmin, (req, res) => {
   res.json({ started: true, maxAgeDays: maxAgeDays ?? 7 });
   runBacklog({ live: true, maxAgeDays }).catch((err) => console.error("שגיאה בשליחה החד-פעמית:", err.message));
 });
+
+// סטטוס מסירה של תזכורות שנשלחו מאז ההפעלה האחרונה של השרת (נמסר / נקרא / נכשל + קוד שגיאה).
+app.get("/admin/delivery", requireAdmin, (_req, res) => res.json(deliverySummary()));
 
 // בדיקת בריאות פשוטה (שימושי לענן ולבדיקה בדפדפן).
 app.get("/", (_req, res) => res.send("הבוט פעיל ✅"));
