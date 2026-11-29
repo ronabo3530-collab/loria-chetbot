@@ -5,7 +5,7 @@ import { handleStatus, deliverySummary } from "./delivery.js";
 import { identity } from "./business-info.js";
 import { logToSheet } from "./sheets.js";
 import { getHistory, saveTurn } from "./conversations.js";
-import { startAbandonedCartRecovery } from "./abandoned-cart.js";
+import { startAbandonedCartRecovery, markCustomerReplied } from "./abandoned-cart.js";
 import { previewBacklog, sendBacklogTest, startBacklogScheduler, runBacklog } from "./backlog.js";
 
 const app = express();
@@ -51,6 +51,9 @@ app.post("/webhook", async (req, res) => {
     console.warn(`⚠️ הודעה למספר אחר (${phoneNumberId}) — מתעלם.`);
     return;
   }
+
+  // לקוחה שענתה — עוצרים את רצף תזכורות העגלה שלה.
+  markCustomerReplied(from);
 
   try {
     // הודעה שאינה טקסט (תמונה/סטיקר/אודיו) — מבקשים בנימוס טקסט.
