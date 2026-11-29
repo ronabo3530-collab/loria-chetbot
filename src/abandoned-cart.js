@@ -257,8 +257,8 @@ const BUYERS_QUERY = `query($after: String) {
 // כל מי שהזמין (לפי טלפון/מייל) — כדי לא לשלוח "השלם הזמנה" למי שכבר קנה, גם בצ'קאאוט אחר.
 // ⚠️ ההרשאה read_orders מחזירה הזמנות מ-60 הימים האחרונים בלבד.
 let buyersCache = null;
-export async function fetchBuyers() {
-  if (buyersCache && Date.now() - buyersCache.at < 10 * 60 * 1000) return buyersCache;
+export async function fetchBuyers(fresh = false) {
+  if (!fresh && buyersCache && Date.now() - buyersCache.at < 10 * 60 * 1000) return buyersCache;
   const phones = new Set();
   const emails = new Set();
   let after = null;
@@ -278,8 +278,8 @@ export async function fetchBuyers() {
   return buyersCache;
 }
 
-export async function hasBought(phone, email) {
-  const b = await fetchBuyers();
+export async function hasBought(phone, email, fresh = false) {
+  const b = await fetchBuyers(fresh);
   return b.phones.has(phone) || (email ? b.emails.has(email.toLowerCase()) : false);
 }
 
@@ -387,7 +387,8 @@ export async function scanOnce() {
       continue; // כבר כתבנו למספר הזה לאחרונה (למשל עגלה כפולה) — מנסים שוב בסריקה הבאה
     }
     // אם כבר הזמין (בצ'קאאוט אחר) מאז — לא צריך תזכורת.
-    if ((await hasBought(phone, email)) || (await hasOrderedSince(email, node.createdAt))) {
+    // בתזכורות 2 ו-3 בודקים מול Shopify בלי מטמון — כדי שגם מי שקנתה לפני דקות לא תקבל עוד הודעה.
+    if ((await hasBought(phone, email, stage.n > 1)) || (await hasOrderedSince(email, node.createdAt))) {
       sentCheckouts.add(node.id);
       continue;
     }
