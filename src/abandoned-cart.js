@@ -45,10 +45,18 @@ const renderPlain = (name, url) =>
   `להשלמת ההזמנה:\n${url}\n\n` +
   `אני כאן לכל שאלה 🙏`;
 
+// התבנית הראשונה ברצף התזכורות החדש של MILOA (miloa_checkout_reminder_1).
+const renderReminder1 = (name, url) =>
+  `היי ${name}, זה נועה מ-MILOA 👋\n\n` +
+  `שמתי לב שהשארת בעגלה את החזייה המייצבת של miloa ולא סיימת את ההזמנה.\n\n` +
+  `להשלמת ההזמנה:\n${url}\n\n` +
+  `אם יש לך שאלה על כל דבר, אני כאן 🙏`;
+
 // סדר עדיפויות: הנוסח עם הדחיפות, ואם התבנית עדיין לא מאושרת ב-Meta (שגיאה 404) —
 // התבנית הרגילה המאושרת. כך ברגע שהתבנית החדשה מאושרת הבוט עובר אליה לבד.
 const TEMPLATES = [
-  { name: process.env.ABANDONED_CART_TEMPLATE || "bra_cart_urgent_v2", render: renderUrgent },
+  { name: process.env.ABANDONED_CART_TEMPLATE || "miloa_checkout_reminder_1", render: renderReminder1 },
+  { name: "bra_cart_urgent_v2", render: renderUrgent },
   { name: "bra_cart_recovery", render: renderPlain },
 ];
 
