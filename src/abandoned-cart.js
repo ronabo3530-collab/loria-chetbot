@@ -27,10 +27,36 @@ const CLIENT_SECRET = (process.env.SHOPIFY_CLIENT_SECRET || "").trim();
 const API_VERSION = "2025-10";
 
 const DELAY_MIN = Number(process.env.ABANDONED_CART_DELAY_MIN) || 60; // מתי לשלוח (דקות מהנטישה)
-const MAX_AGE_MIN = Number(process.env.ABANDONED_CART_MAX_AGE_MIN) || 180; // אחרי זה כבר לא שולחים
+const MAX_AGE_MIN = Number(process.env.ABANDONED_CART_MAX_AGE_MIN) || 14 * 60; // אחרי זה כבר לא שולחים תזכורת 1
 const POLL_MS = 5 * 60 * 1000;
 const DRY_RUN = String(process.env.ABANDONED_CART_LIVE ?? "true").toLowerCase() === "false";
 const STATE_FILE = process.env.ABANDONED_CART_STATE_FILE || "./abandoned-state.json";
+
+// ---------------------------------------------------------------------------
+//  שעות שליחה: לא שולחים הודעות שיווק בלילה ובשבת (שעון ישראל).
+//  א׳–ה׳ 09:00–21:00, ו׳ 09:00–13:00, שבת — לא. כבוי עם ABANDONED_CART_QUIET_HOURS=off.
+// ---------------------------------------------------------------------------
+export function inSendWindow(nowMs = Date.now()) {
+  if (String(process.env.ABANDONED_CART_QUIET_HOURS || "").toLowerCase() === "off") return true;
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Jerusalem",
+    weekday: "short",
+    hour: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(new Date(nowMs));
+  const day = parts.find((x) => x.type === "weekday")?.value;
+  const hour = Number(parts.find((x) => x.type === "hour")?.value);
+  if (day === "Sat") return false;
+  if (day === "Fri") return hour >= 9 && hour < 13;
+  return hour >= 9 && hour < 21;
+}
+
+// בקשת הסרה מרשימת התפוצה ("הסר", "stop"...). הודעה קצרה בלבד, כדי לא לזהות בטעות שאלה רגילה.
+export function isOptOutRequest(text) {
+  const t = String(text || "").trim().toLowerCase().replace(/[.!"'״׳]/g, "");
+  if (t.length > 25) return false;
+  return /(^|\s)(הסר|הסירי|הסירו|תסיר|תסירי|הסרה|הפסק|הפסיקי|תפסיקו|תפסיקי|stop|unsubscribe|remove)(\s|$)/.test(t);
+}
 
 // נוסחי התבניות כפי שהוגשו ל-Meta — משמשים להזרעת היסטוריית השיחה. חייבים להתאים לתבניות.
 const renderReminder1 = (name, url) =>
@@ -75,7 +101,7 @@ const STAGES = [
     n: 2,
     template: "miloa_checkout_reminder_2",
     minAge: MIN("ABANDONED_CART_STAGE2_MIN", 24 * 60),
-    window: 6 * 60,
+    window: 36 * 60, // חלון רחב: מאפשר לחכות לסוף שבת / לילה
     params: (name, url) => [name, url],
     render: renderReminder2,
     seed: "[הודעת מערכת: הלקוחה לא השלימה את ההזמנה. נשלחה לה תזכורת שנייה בוואטסאפ: המבצע עומד להסתיים והמחיר יעלה.]",
@@ -84,7 +110,7 @@ const STAGES = [
     n: 3,
     template: "miloa_checkout_reminder_3",
     minAge: MIN("ABANDONED_CART_STAGE3_MIN", 48 * 60),
-    window: 6 * 60,
+    window: 48 * 60,
     params: (_name, url) => [url],
     render: renderReminder3,
     seed: "[הודעת מערכת: הלקוחה עדיין לא השלימה את ההזמנה. נשלחה לה תזכורת שלישית בוואטסאפ עם 10% הנחה נוספת בקוד miloa10, בתוקף ל-12 שעות.]",
@@ -116,6 +142,9 @@ export const sentCheckouts = new Set();
 export const sentPhones = new Map();
 export const carts = new Map();
 export const repliedPhones = new Set();
+export const optedOut = new Set(); // ביקשו הסרה — לא שולחים להן הודעות שיווק לעולם
+const BOOT_AT = Date.now();
+let FRESH_STATE = false; // true = אין קובץ מצב (פריסה חדשה): לא יודעים למי כבר שלחנו
 
 try {
   const saved = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
@@ -123,8 +152,9 @@ try {
   Object.entries(saved.phones ?? {}).forEach(([p, t]) => sentPhones.set(p, t));
   Object.entries(saved.carts ?? {}).forEach(([id, c]) => carts.set(id, c));
   (saved.replied ?? []).forEach((p) => repliedPhones.add(p));
+  (saved.optedOut ?? []).forEach((p) => optedOut.add(p));
 } catch {
-  // אין קובץ עדיין — מתחילים נקי
+  FRESH_STATE = true; // אין קובץ — מתחילים נקי, ובזהירות (ראו scanOnce)
 }
 
 export function persistState() {
@@ -139,11 +169,19 @@ export function persistState() {
         phones: Object.fromEntries(sentPhones),
         carts: Object.fromEntries(carts),
         replied: [...repliedPhones].slice(-2000),
+        optedOut: [...optedOut],
       })
     );
   } catch (err) {
     console.error("שגיאה בשמירת מצב עגלות נטושות:", err.message);
   }
+}
+
+/** לקוחה ביקשה הסרה — נשמר לצמיתות. */
+export function optOut(phone) {
+  if (!phone) return;
+  optedOut.add(phone);
+  persistState();
 }
 
 /** לקוחה כתבה לנו — עוצרים את שאר התזכורות שלה. */
@@ -278,8 +316,9 @@ export function pickContact(node) {
     // בישראל וואטסאפ רץ על סלולרי (05X, 12 ספרות עם 972). קווי (02/03/04/08/09) לא יקבלו — מדלגים.
     .find((p) => p && (!p.startsWith("972") || /^9725\d{8}$/.test(p)));
   const firstName = (node.customer?.firstName || node.shippingAddress?.firstName || node.billingAddress?.firstName || "")
-    .replace(/[\r\n\t]+/g, " ")
-    .trim();
+    .replace(/\s+/g, " ") // ווטסאפ לא מקבלת שורות חדשות/טאבים/רווחים כפולים בפרמטר
+    .trim()
+    .slice(0, 30);
   return { phone, firstName, email: node.customer?.email ?? null };
 }
 
@@ -293,8 +332,10 @@ export function hasProduct(node) {
 //  הסריקה
 // ---------------------------------------------------------------------------
 export async function scanOnce() {
-  const data = await shopifyGraphQL(CHECKOUTS_QUERY);
   const now = Date.now();
+  // בלילה ובשבת לא שולחים (בבדיקה DRY RUN כן סורקים, רק לוג).
+  if (!DRY_RUN && !inSendWindow(now)) return;
+  const data = await shopifyGraphQL(CHECKOUTS_QUERY);
   let candidates = 0;
 
   for (const { node } of data.abandonedCheckouts.edges) {
@@ -324,19 +365,25 @@ export async function scanOnce() {
     if (!phone) continue;
 
     candidates++;
-    // לא ממשיכים ברצף למי שענתה לנו.
-    if (repliedPhones.has(phone)) {
+    // לא ממשיכים ברצף למי שענתה לנו או ביקשה הסרה.
+    if (repliedPhones.has(phone) || optedOut.has(phone)) {
       sentCheckouts.add(node.id);
       continue;
     }
     const lastSent = sentPhones.get(phone);
     if (stage.n === 1) {
+      // פריסה חדשה (אין קובץ מצב): עגלה שכבר הייתה בת שעה+ כשהשרת עלה — ייתכן שהתזכורת כבר נשלחה
+      // מהמופע הקודם ואנחנו לא יודעים. מעדיפים לדלג מאשר לשלוח כפול.
+      if (FRESH_STATE && new Date(node.createdAt).getTime() <= BOOT_AT - DELAY_MIN * 60000) {
+        sentCheckouts.add(node.id);
+        continue;
+      }
       // לא כותבים לאותו מספר פעמיים ביממה, ולא מפריעים למי שכבר משוחחת עם נועה.
       if (hasHistory(phone) || (lastSent && now - lastSent < 24 * 60 * 60 * 1000)) {
         sentCheckouts.add(node.id);
         continue;
       }
-    } else if (lastSent && now - lastSent < 12 * 60 * 60 * 1000) {
+    } else if ((lastSent && now - lastSent < 12 * 60 * 60 * 1000) || (rec && now - rec.at < 12 * 60 * 60 * 1000)) {
       continue; // כבר כתבנו למספר הזה לאחרונה (למשל עגלה כפולה) — מנסים שוב בסריקה הבאה
     }
     // אם כבר הזמין (בצ'קאאוט אחר) מאז — לא צריך תזכורת.

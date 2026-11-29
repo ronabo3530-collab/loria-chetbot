@@ -5,7 +5,7 @@ import { handleStatus, deliverySummary } from "./delivery.js";
 import { identity } from "./business-info.js";
 import { logToSheet } from "./sheets.js";
 import { getHistory, saveTurn } from "./conversations.js";
-import { startAbandonedCartRecovery, markCustomerReplied } from "./abandoned-cart.js";
+import { startAbandonedCartRecovery, markCustomerReplied, isOptOutRequest, optOut } from "./abandoned-cart.js";
 import { previewBacklog, sendBacklogTest, startBacklogScheduler, runBacklog } from "./backlog.js";
 
 const app = express();
@@ -66,6 +66,16 @@ app.post("/webhook", async (req, res) => {
     }
 
     console.log(`📩 הודעה מ-${name ?? from}: ${text}`);
+
+    // בקשת הסרה מהודעות שיווק — מכבדים מיד, בלי לעבור דרך Claude.
+    if (isOptOutRequest(text)) {
+      optOut(from);
+      const ack = "בוצע, הסרתי אותך מרשימת התפוצה ולא אשלח לך יותר הודעות תזכורת 🙏 אם תצטרכי משהו בעתיד, אני כאן.";
+      await sendWhatsAppMessage(from, ack);
+      logToSheet({ name, phone: from, userMessage: text, botReply: ack });
+      console.log(`🚫 ${from.slice(-4)} הוסרה מרשימת התפוצה`);
+      return;
+    }
 
     const history = getHistory(from);
     const reply = await getReply(text, history);

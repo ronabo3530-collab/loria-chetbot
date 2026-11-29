@@ -17,6 +17,7 @@ import {
   FALLBACK_NAME,
   sentPhones,
   persistState,
+  optedOut,
 } from "./abandoned-cart.js";
 
 const MIN_AGE_MIN = 60; // עגלות צעירות משעה מטופלות בזרימה השוטפת
@@ -89,7 +90,7 @@ export async function buildRecipients({ maxAgeDays = MAX_AGE_DAYS } = {}) {
   const recipients = [];
   for (const r of byPhone.values()) {
     const last = sentPhones.get(r.phone);
-    if (hasHistory(r.phone) || (last && now - last < 24 * 60 * 60 * 1000)) {
+    if (optedOut.has(r.phone) || hasHistory(r.phone) || (last && now - last < 24 * 60 * 60 * 1000)) {
       stats.recent++;
       continue;
     }
