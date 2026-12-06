@@ -119,6 +119,16 @@ const STAGES = [
 
 export const FALLBACK_NAME = "יקרה";
 
+/**
+ * הזרעת הקשר לשיחה כשהתזכורת נשלחה על ידי שירות האוטומציות החיצוני (לא על ידי הבוט):
+ * מחזיר {user, bot} שמתארים לנועה איזו הודעה נשלחה ללקוחה, או null אם אין.
+ */
+export function reminderSeed(step, name, url) {
+  const stage = STAGES.find((x) => x.n === Number(step));
+  if (!stage) return null;
+  return { user: stage.seed, bot: stage.render(name || FALLBACK_NAME, url || "") };
+}
+
 /** שולחת תזכורת עגלה (שלב 1-3), ומזריעה את השיחה. מחזירה {template, text}. */
 export async function sendCartReminder(phone, name, url, stageNo = 1) {
   const stage = STAGES.find((x) => x.n === stageNo);
@@ -427,6 +437,11 @@ export async function scanOnce() {
 export function startAbandonedCartRecovery() {
   if (!SHOP || !CLIENT_ID || !CLIENT_SECRET) {
     console.log("ℹ️ שחזור עגלות נטושות כבוי (חסרים משתני Shopify)");
+    return;
+  }
+  if (DRY_RUN) {
+    // ABANDONED_CART_LIVE=false: התזכורות נשלחות כעת משירות האוטומציות הנפרד, והבוט לא שולח בעצמו.
+    console.log("🛒 שליחת תזכורות עגלה מהבוט כבויה (ABANDONED_CART_LIVE=false) — האוטומציה החיצונית אחראית על השליחה.");
     return;
   }
   console.log(

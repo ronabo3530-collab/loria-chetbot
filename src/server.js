@@ -5,7 +5,8 @@ import { handleStatus, deliverySummary } from "./delivery.js";
 import { identity } from "./business-info.js";
 import { logToSheet } from "./sheets.js";
 import { getHistory, saveTurn } from "./conversations.js";
-import { startAbandonedCartRecovery, markCustomerReplied, isOptOutRequest, optOut } from "./abandoned-cart.js";
+import { startAbandonedCartRecovery, markCustomerReplied, isOptOutRequest, optOut, reminderSeed } from "./abandoned-cart.js";
+import { stopReminders, optOutReminders, getCartContext } from "./reminders.js";
 import { previewBacklog, sendBacklogTest, startBacklogScheduler, runBacklog } from "./backlog.js";
 
 const app = express();
@@ -54,6 +55,7 @@ app.post("/webhook", async (req, res) => {
 
   // לקוחה שענתה — עוצרים את רצף תזכורות העגלה שלה.
   markCustomerReplied(from);
+  stopReminders(from); // שירות האוטומציות: לעצור את התזכורות של מי שענתה
 
   try {
     // הודעה שאינה טקסט (תמונה/סטיקר/אודיו) — מבקשים בנימוס טקסט.
@@ -70,6 +72,7 @@ app.post("/webhook", async (req, res) => {
     // בקשת הסרה מהודעות שיווק — מכבדים מיד, בלי לעבור דרך Claude.
     if (isOptOutRequest(text)) {
       optOut(from);
+      await optOutReminders(from, text); // הסרה קבועה גם בשירות האוטומציות
       const ack = "בוצע, הסרתי אותך מרשימת התפוצה ולא אשלח לך יותר הודעות תזכורת 🙏 אם תצטרכי משהו בעתיד, אני כאן.";
       await sendWhatsAppMessage(from, ack);
       logToSheet({ name, phone: from, userMessage: text, botReply: ack });
@@ -77,6 +80,13 @@ app.post("/webhook", async (req, res) => {
       return;
     }
 
+    // תחילת שיחה אחרי תזכורת שנשלחה משירות האוטומציות: מזריעים לנועה איזו הודעה נשלחה.
+    if (getHistory(from).length === 0) {
+      const ctx = await getCartContext(from);
+      const ageDays = ctx?.abandonedAt ? (Date.now() - new Date(ctx.abandonedAt).getTime()) / 86400000 : 0;
+      const seed = ctx && !(ageDays > 4) && reminderSeed(ctx.lastReminderStep, ctx.firstName, ctx.recoveryUrl);
+      if (seed) saveTurn(from, seed.user, seed.bot);
+    }
     const history = getHistory(from);
     const reply = await getReply(text, history);
     saveTurn(from, text, reply);
