@@ -6,7 +6,7 @@ import { identity } from "./business-info.js";
 import { logToSheet } from "./sheets.js";
 import { getHistory, saveTurn } from "./conversations.js";
 import { startAbandonedCartRecovery, markCustomerReplied, isOptOutRequest, optOut, reminderSeed } from "./abandoned-cart.js";
-import { stopReminders, optOutReminders, getCartContext } from "./reminders.js";
+import { optOutReminders, getCartContext } from "./reminders.js";
 import { previewBacklog, sendBacklogTest, startBacklogScheduler, runBacklog } from "./backlog.js";
 
 const app = express();
@@ -53,9 +53,9 @@ app.post("/webhook", async (req, res) => {
     return;
   }
 
-  // לקוחה שענתה — עוצרים את רצף תזכורות העגלה שלה.
+  // סימון פנימי בלבד (השליחה של הבוט עצמו כבויה); שירות התזכורות ממשיך לשלוח גם אחרי תשובה.
   markCustomerReplied(from);
-  stopReminders(from); // שירות האוטומציות: לעצור את התזכורות של מי שענתה
+  // לא עוצרים את תזכורות העגלה כשהיא עונה (החלטת הבעלים); עוצרים רק בהסרה מפורשת, למטה
 
   try {
     // הודעה שאינה טקסט (תמונה/סטיקר/אודיו) — מבקשים בנימוס טקסט.
